@@ -519,7 +519,9 @@ function javiZalihu(a) {
   KU_javljeno['min:' + a.id] = 1;
   setTimeout(() => toast(`${a.naziv}: zaliha pada ispod minimalne (ostaje ${kolTxt(Math.max(ostaje, 0))} ${a.jm}, minimalna ${kolTxt(z.min)} ${a.jm}). Naručite.`), 1500);
 }
-function iznos(s) { return Math.round(s.a.cijena * s.kol * (1 - (s.popust || 0) / 100)); }
+// isto zaokruživanje kao baza.zaokruzi na poslužitelju (mala tolerancija), da ekran i račun ne daju cent razlike
+function zaokruzi(x) { return Math.floor(Math.abs(x) + 0.5 + 1e-7) * (x < 0 ? -1 : 1); }
+function iznos(s) { return zaokruzi(s.a.cijena * s.kol * (1 - (s.popust || 0) / 100)); }
 function ukupno() { return kosarica.reduce((z, s) => z + iznos(s), 0); }
 function crtajKosaricu() {
   naplati.oznaka = null;  // nova košarica = nova naplata
@@ -582,16 +584,16 @@ function oznaciKasu() {
     $('#znacka').textContent = 'Fiskalna kasa';
     v.hidden = true;
     $('#naplati').textContent = 'Naplati (F9)';
-  }
-  // prava fiskalizacija: račun se mora izdati i uručiti kupcu, pa se ispis ne može isključiti
-  const isp = $('#ispisi');
-  if (FISKAL === 'produkcija') { isp.checked = true; isp.disabled = true; isp.parentElement.title = 'Kod prave fiskalizacije račun se uvijek ispisuje: mora se uručiti kupcu.'; }
-  else if (isp.disabled) { isp.disabled = false; isp.parentElement.title = ''; } else {
+  } else {
     $('#znacka').textContent = 'Kasa: VJEŽBA';
     v.hidden = false;
     v.textContent = 'VJEŽBA: ovdje se ne naplaćuje. Svaku prodaju naplatite i izdajte račun u Robi.';
     $('#naplati').textContent = 'Zapiši vježbu (F9)';
   }
+  // prava fiskalizacija: račun se mora izdati i uručiti kupcu, pa se ispis ne može isključiti
+  const isp = $('#ispisi');
+  if (FISKAL === 'produkcija') { isp.checked = true; isp.disabled = true; isp.parentElement.title = 'Kod prave fiskalizacije račun se uvijek ispisuje: mora se uručiti kupcu.'; }
+  else if (isp.disabled) { isp.disabled = false; isp.parentElement.title = ''; }
 }
 function fiskalPoruka(f) {
   if (!f) return;
@@ -636,6 +638,9 @@ function skloniPonovniIspis(id) {
   if (b && +b.dataset.id === id) b.remove();
 }
 async function naplati() {
+  if ($('#kol').classList.contains('on')) {  // F9 dok je otvoren unos količine: stavka još nije u košarici
+    toast('Prvo dodajte odabrani artikl (Enter) ili odustanite (Esc), pa naplatite.', true); $('#kol-unos').focus(); return;
+  }
   if (!kosarica.length || $('#naplati').disabled) return;
   $('#naplati').disabled = true;
   // ista oznaka dok se košarica ne promijeni: ponovni klik nakon izgubljenog odgovora ne daje drugi račun
@@ -652,7 +657,7 @@ async function naplati() {
   try {
     const r = await api('/api/naplati', {nacin_placanja_id: nacin, oznaka_naplate: naplati.oznaka, ...(dijelovi ? {dijelovi} : {}),
       ...(R1 ? {kupac_id: R1.id} : {}),
-      stavke: kosarica.map(s => ({artikl_id: s.a.id, kolicina: s.kol, popust: s.popust || 0}))});
+      stavke: kosarica.map(s => ({artikl_id: s.a.id, kolicina: s.kol, popust: s.popust || 0, cijena: s.a.cijena}))});
     const gotovinom = placanje === 'split' || /gotov/i.test((PLACANJA.find(p => p.id === nacin) || {}).naziv || '');
     if ($('#ispisi').checked) ispisiRacun(r.id, gotovinom);
     else if (MODULI.termo_pisac && gotovinom) api('/api/tisak/ladica', {racun_id: r.id}).catch(e => toast('Ladica: ' + e.message, true));
@@ -665,7 +670,13 @@ async function naplati() {
       $('#vratiti').textContent = eur(vrati) + ' (zadnji račun)';
       if (!r.fiskal || r.fiskal.status === 'poslan') toast((r.fiskal ? 'Fiskalizirano. ' : 'Spremljeno. ') + 'VRATITI ' + eur(vrati));
     }
-  } catch (e) { toast(e.message, true); $('#naplati').disabled = false; }
+  } catch (e) {
+    if (e.message.startsWith('CIJENA_PROMIJENJENA: ')) {  // cijena promijenjena u Robi: nove cijene u košaricu
+      try { await osvjeziArtikle(); kosarica.forEach(s => { if (PO_ID[s.a.id]) s.a = PO_ID[s.a.id]; }); crtajKosaricu(); } catch (e2) {}
+      toast(e.message.slice(21), true);
+    } else toast(e.message, true);
+    $('#naplati').disabled = false;
+  }
   $('#trazi').focus();
 }
 
@@ -1559,8 +1570,10 @@ async function ucitajBlagajnu() {
       '<label>Napomena <input id="b-napomena" style="width:160px"></label>' +
       '<button class="btn prim" id="b-zatvori">Zaključi smjenu</button></div>';
     box.querySelectorAll('[data-vrsta]').forEach(btn => btn.onclick = async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;  // dvoklik ne smije upisati polog/isplatu dvaput
       try { await api('/api/smjena/promet', {vrsta: btn.dataset.vrsta, iznos: $('#b-iznos').value, opis: $('#b-opis').value}); ucitajBlagajnu(); }
-      catch (e) { toast(e.message, true); }
+      catch (e) { toast(e.message, true); btn.disabled = false; }
     });
     $('#b-brzo-gumb').onclick = async () => {
       if (!$('#b-brzo').value.trim()) { toast('Upišite koliko je gotovine u ladici', true); $('#b-brzo').focus(); return; }

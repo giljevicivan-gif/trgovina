@@ -49,10 +49,23 @@ def uvezi(root, con, ispis=print):
     zadnja_god, zadnja = godine[-1]
     ispis("Mapa Roba: %s, godine: %s" % (root, ", ".join(str(g) for g, _ in godine)))
 
+    # DBF datoteke se pročitaju PRIJE transakcije: čitanje traje, a dok je baza zaključana za pisanje
+    # kasa ne može spremiti račun ("database is locked")
+    procitano = {}
+    for folder, ime in ([(zadnja, x) for x in ("porez.dbf", "vrste.dbf", "artikli.dbf", "dobav.dbf")] +
+                        [(f, x) for _, f in godine for x in ("dobav.dbf", "mat.dbf", "mstavke.dbf", "mplacanje.dbf")]):
+        if (folder, ime) not in procitano:
+            procitano[(folder, ime)] = citaj(folder, ime)
+
+    def citaj_spremljeno(folder, ime):
+        if (folder, ime) in procitano:
+            return procitano[(folder, ime)]
+        return citaj(folder, ime)
+
     with con:
         # --- stope PDV-a i načini plaćanja (iz zadnje godine)
-        stope = {p["SIFRA"]: p["STOPA"] for p in citaj(zadnja, "porez.dbf")}
-        for v in citaj(zadnja, "vrste.dbf"):
+        stope = {p["SIFRA"]: p["STOPA"] for p in citaj_spremljeno(zadnja, "porez.dbf")}
+        for v in citaj_spremljeno(zadnja, "vrste.dbf"):
             con.execute(
                 "INSERT INTO nacini_placanja (roba_sifra, naziv) VALUES (?, ?) "
                 "ON CONFLICT(roba_sifra) DO UPDATE SET naziv = excluded.naziv",
@@ -63,7 +76,7 @@ def uvezi(root, con, ispis=print):
         bez_artikala = postavke.vrijednost(con, "uvoz.bez_artikala", "0") == "1"
         if bez_artikala:
             ispis("Artikli iz Robe se ne uvoze (zamijenjeni u Postavkama, Uvoz artikala druge trgovine).")
-        for a in ([] if bez_artikala else citaj(zadnja, "artikli.dbf")):
+        for a in ([] if bez_artikala else citaj_spremljeno(zadnja, "artikli.dbf")):
             barkod = a.get("BARCODE", "").strip()
             if not barkod.strip("0"):
                 barkod = ""
@@ -88,7 +101,7 @@ def uvezi(root, con, ispis=print):
         ispis("Artikli: %d" % n)
 
         # --- dobavljači
-        for d in citaj(zadnja, "dobav.dbf"):
+        for d in citaj_spremljeno(zadnja, "dobav.dbf"):
             if d["SIFRA"] == 999999:  # "MALOPRODAJA", nije dobavljač
                 continue
             oib = d.get("OIB") or ""
@@ -105,8 +118,8 @@ def uvezi(root, con, ispis=print):
         con.execute("DELETE FROM roba_dokumenti")
         con.execute("DELETE FROM roba_placanja")
         for god, folder in godine:
-            partneri = {d["SIFRA"]: d.get("NAZIV", "").strip() for d in citaj(folder, "dobav.dbf")}
-            dok = citaj(folder, "mat.dbf")
+            partneri = {d["SIFRA"]: d.get("NAZIV", "").strip() for d in citaj_spremljeno(folder, "dobav.dbf")}
+            dok = citaj_spremljeno(folder, "mat.dbf")
             con.executemany(
                 "INSERT INTO roba_dokumenti VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [(god, m["SIFRA"], m.get("DOKUMENT", "").strip(), int(m.get("STATUS") or 0),
@@ -117,7 +130,7 @@ def uvezi(root, con, ispis=print):
                   m.get("VRSTAPL"), 1 if m.get("BRISAN") else 0,
                   m.get("FJIR", "").strip())
                  for m in dok])
-            st = citaj(folder, "mstavke.dbf")
+            st = citaj_spremljeno(folder, "mstavke.dbf")
             con.executemany(
                 """INSERT INTO roba_stavke (godina, sifra, link, status, datum, artikl, naziv, jm,
                    kolicina, iznos, neto, nabavna, pdv_stopa, cijena, porez)
@@ -132,11 +145,11 @@ def uvezi(root, con, ispis=print):
             con.executemany(
                 "INSERT INTO roba_placanja (godina, link, placanje, iznos) VALUES (?,?,?,?)",
                 [(god, p.get("LINK") or 0, p.get("LINKVR"), centi(p.get("IZNOS")))
-                 for p in citaj(folder, "mplacanje.dbf")])
+                 for p in citaj_spremljeno(folder, "mplacanje.dbf")])
             ispis("%d: dokumenata %d, stavki %d" % (god, len(dok), len(st)))
 
         # --- KPD, Robina sidrena cijena i zapisnici o promjeni cijena (novija Roba)
-        roba_dodatno.uvezi(con, godine, citaj, zadnja, ispis)
+        roba_dodatno.uvezi(con, godine, citaj_spremljeno, zadnja, ispis)
         if postavke.ukljucen(con, "roba_sidrena"):
             n_s = roba_dodatno.primijeni_sidrenu(con)
             if n_s:
