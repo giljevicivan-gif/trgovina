@@ -694,6 +694,12 @@ def posalji(con, rid):
             pst = dict(pst, okolina=f["okolina"])
         sada = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         nak = 1 if f["pokusaja"] > 0 else 0  # kupac je već dobio račun bez JIR-a
+        try:  # i račun koji nikad nije poslan (npr. program se srušio odmah nakon naplate) a stariji je od minute
+            izdan = dt.datetime.strptime(f["dat_vrijeme"], "%d.%m.%YT%H:%M:%S")
+            if (dt.datetime.now() - izdan).total_seconds() > 60:
+                nak = 1
+        except (TypeError, ValueError):
+            pass
         try:
             key, cert = _ucitaj(pst)
             stavke = [dict(s) for s in con.execute("SELECT * FROM racun_stavke WHERE racun_id = ?", (rid,))]

@@ -270,6 +270,11 @@ def naplati(con, podaci, prije_commita=None):
                 raise Greska("Neispravna količina za %s." % a["naziv"])
             if not 0 <= popust <= 100:
                 raise Greska("Popust mora biti između 0 i 100 %.")
+            # kasa šalje cijenu koju je kupac vidio; ako se u međuvremenu promijenila (uvoz iz Robe),
+            # ne naplaćujemo drugi iznos od onog na ekranu
+            if s.get("cijena") is not None and abs(float(s["cijena"]) - a["cijena"]) > 0.001:
+                raise Greska("CIJENA_PROMIJENJENA: cijena za %s promijenjena je (sada %s EUR). Košarica je osvježena, "
+                             "provjerite iznos i naplatite ponovno." % (a["naziv"], ("%.2f" % (a["cijena"] / 100.0)).replace(".", ",")))
             iznos = zaokruzi(a["cijena"] * kol * (1 - popust / 100.0))
             redovi.append((a, kol, popust, iznos))
         ukupno = sum(r[3] for r in redovi)
@@ -427,8 +432,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _strani_zahtjev(self, post):
+        """Zaštita od tuđih web stranica otvorenih u istom pregledniku: DNS rebinding (kriv Host)
+        i CSRF (tuđi Origin ili POST koji nije JSON). Kasa sluša samo na 127.0.0.1."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        dopusteni = {"127.0.0.1", "localhost", "[::1]"}
+        dopusteni |= {"%s:%d" % (h, PORT) for h in list(dopusteni)}
+        if host not in dopusteni:
+            return True
+        if post:
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            if origin and origin != "null" and origin.split("://", 1)[-1] not in dopusteni:
+                return True
+            if origin == "null":
+                return True
+        return False
+
     def do_GET(self):
         u = urlparse(self.path)
+        if self._strani_zahtjev(False):
+            return self._obicno(403, "Zabranjeno")
         if u.path == "/verzija.txt":  # pokretač provjerava je li na portu naša kasa
             return self._obicno(200, "trgovina %s" % nadogradnja.POKRENUTA)
         if u.path in ("/zaslon", "/api/zaslon", "/kasa_kupac.js"):  # zaslon za kupca: često, bez prijave i baze
@@ -682,7 +705,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        n = int(self.headers.get("Content-Length") or 0)
+        if self._strani_zahtjev(True):
+            return self._send(403, {"greska": "Zabranjeno."})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            return self._send(400, {"greska": "Neispravan zahtjev."})
+        if u.path != "/zatvori" and not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self._send(400, {"greska": "Neispravan zahtjev."})
         if u.path == "/zatvori":  # pokreni.py --zatvori (ključ je u mapi podataka)
             kljuc = self.rfile.read(min(n, 200)).decode("utf-8", "replace").strip()
             try:
