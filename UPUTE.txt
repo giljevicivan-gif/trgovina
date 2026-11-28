@@ -677,7 +677,20 @@ IZRAVNI ISPIS NA TERMALNI PISAC I LADICA (modul "termo_pisac")
   nadje sama i kad ga prebacite u drugu USB uticnicu. Ako ga ne nadje:
   u Upravitelju uredjaja pogledajte je li pod "Portovi (COM i LPT)"
   (tada veza "COM port" s tim brojem) ili pod "Drugi uredjaji" sa zutim
-  usklicnikom (tada mu Windows nema driver; javite nam).
+  usklicnikom (tada mu Windows nema driver; javite nam). Od 0.4.10
+  kasa to sama pokaze: kad "Trazi USB pisac" ne nadje pisac, ispise
+  sto Windows vidi (pisac s driverom proizvodjaca, COM port ili uredjaj
+  bez drivera, s VID/PID oznakom).
+  Pisac koji se javlja kao COM port: Veza "COM port", "Popis COM
+  portova" pokaze portove s imenima (npr. USB-SERIAL CH340 (COM4)).
+  Mrezni pisac bez drivera (od 0.4.10, npr. POS-8370 s LAN uticnicom):
+  spojite pisac LAN kabelom u isti usmjerivac (router) kao racunalo i
+  ukljucite ga. Veza "Mrezni pisac (IP)", "Trazi mrezni pisac": kasa
+  pretrazi lokalnu mrezu (do 15 s) i upise adresu pisaca na portu 9100,
+  pa Spremi i Probni ispis. Ako ga ne nadje: iskljucite pisac, drzite
+  tipku FEED i ukljucite ga; ispise se stranica s IP adresom pisaca.
+  Prva tri broja moraju biti ista kao kod racunala (npr. 192.168.1.x);
+  ako nisu, pisacu treba promijeniti IP adresu (javite nam).
 BARKOD ZA PLACANJE NA OTPREMNICI (modul "qr_uplata")
   Ukljucuje se u Postavkama (zadano iskljuceno). U Postavkama, ispod
   popisa modula, upisite IBAN (provjerava se kontrolni broj), naziv,
