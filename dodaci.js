@@ -546,9 +546,11 @@
       '<button class="btn mali" data-veza="windows" id="ts-trazi" type="button">Popis pisača</button>' +
       `<label data-veza="usb">USB pisač<select id="ts-usb" style="width:300px"><option value="${esc(P.usb || '')}">${P.usb ? 'spremljeni pisač' : 'sam nađe (jedini spojeni)'}</option></select></label>` +
       '<button class="btn mali" data-veza="usb" id="ts-trazi-usb" type="button">Traži USB pisač</button>' +
-      `<span data-veza="mreza">${polje('adresa', 'IP adresa[:port]', 'placeholder="192.168.1.50:9100" style="width:180px"')}</span>` +
-      `<span data-veza="com" style="display:flex;gap:10px">${polje('com', 'COM port', 'style="width:80px"')}` +
-      izbor('brzina', 'Brzina', [['', 'kako je postavljeno'], ['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['115200', '115200']]) + '</span></div>' +
+      `<span data-veza="mreza">${polje('adresa', 'IP adresa[:port]', 'placeholder="192.168.1.50:9100" style="width:180px" list="ts-mreze"')}<datalist id="ts-mreze"></datalist></span>` +
+      '<button class="btn mali" data-veza="mreza" id="ts-trazi-mrezu" type="button">Traži mrežni pisač</button>' +
+      `<span data-veza="com" style="display:flex;gap:10px">${polje('com', 'COM port', 'style="width:80px" list="ts-comovi"')}<datalist id="ts-comovi"></datalist>` +
+      izbor('brzina', 'Brzina', [['', 'kako je postavljeno'], ['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['115200', '115200']]) + '</span>' +
+      '<button class="btn mali" data-veza="com" id="ts-trazi-com" type="button">Popis COM portova</button></div>' +
       '<div class="polja">' + izbor('sirina', 'Papir', [['80', '80 mm'], ['58', '58 mm']]) +
       polje('znakova', `Znakova u retku (prazno = ${P.sirina === '58' ? 32 : 42})`, 'style="width:90px" inputmode="numeric"') +
       izbor('kodna', 'Hrvatska slova', P.kodne) + kv('rezanje', 'Odreži papir') + polje('redova', 'Praznih redova prije reza', 'style="width:60px" inputmode="numeric"') + '</div>' +
@@ -584,9 +586,39 @@
         $('#ts-usb').innerHTML = '<option value="">sam nađe (jedini spojeni)</option>' +
           x.usb.map(u => `<option value="${esc(u.putanja)}" ${u.putanja === P.usb ? 'selected' : ''}>${esc(u.naziv)}</option>`).join('');
         if (x.usb.length === 1) $('#ts-usb').value = x.usb[0].putanja;
-        rez(x.usb.length ? 'Nađeno: ' + x.usb.map(u => u.naziv).join(', ') + '. Kliknite Probni ispis.' :
-          'Nije nađen USB pisač. Je li uključen i spojen? Ako se u Upravitelju uređaja vidi kao COM port, odaberite vezu "COM port".', !x.usb.length);
+        if (x.usb.length) { rez('Nađeno: ' + x.usb.map(u => u.naziv).join(', ') + '. Kliknite Probni ispis.'); return; }
+        let t = 'Nije nađen USB pisač. Je li uključen i spojen USB kabelom?';
+        try {
+          const d = await api('/api/tisak/usb_dijagnoza');
+          if (d.uredjaji.length) t += ' Windows vidi: ' + d.uredjaji.map(u => u.naziv + ' – ' + u.stanje).join('; ') + '.';
+          if (d.com.length) t += ' COM portovi: ' + d.com.map(c => c.naziv).join(', ') + '.';
+          if (!d.uredjaji.length && !d.com.length) t += ' Windows ne vidi nijedan USB pisač ni COM port (probajte drugi kabel ili USB utičnicu).';
+        } catch (e) { /* samo osnovna poruka */ }
+        rez(t, true);
       } catch (e) { rez(e.message, true); }
+    };
+    $('#ts-trazi-com').onclick = async () => {
+      try {
+        const x = await api('/api/tisak/com');
+        if (!x.windows) { rez('Popis COM portova radi samo na Windowsima.', true); return; }
+        $('#ts-comovi').innerHTML = x.com.map(c => `<option value="${esc(c.com)}">${esc(c.naziv)}</option>`).join('');
+        if (x.com.length === 1) $('#ts-com').value = x.com[0].com;
+        rez(x.com.length ? 'COM portovi: ' + x.com.map(c => c.naziv).join(', ') + '. Kliknite polje COM port i odaberite, pa Probni ispis.' : 'Nema COM portova.', !x.com.length);
+      } catch (e) { rez(e.message, true); }
+    };
+    $('#ts-trazi-mrezu').onclick = async () => {
+      $('#ts-trazi-mrezu').disabled = true; rez('Tražim pisač u mreži (do 15 sekundi)…');
+      try {
+        const x = await api('/api/tisak/mreza');
+        $('#ts-mreze').innerHTML = x.pisaci.map(a => `<option value="${esc(a)}">`).join('');
+        if (x.pisaci.length === 1) $('#ts-adresa').value = x.pisaci[0];
+        const gdje = x.mreze.length ? ' (mreža ' + x.mreze.map(m => m + '.x').join(', ') + ')' : '';
+        rez(x.pisaci.length ? 'Nađeno na portu 9100: ' + x.pisaci.join(', ') + gdje + '. Kliknite Probni ispis.' :
+          'U mreži' + gdje + ' nije nađen pisač na portu 9100. Je li LAN kabel spojen u isti usmjerivač kao računalo? ' +
+          'Isključite pisač, držite tipku FEED i uključite ga: ispiše se stranica s njegovom IP adresom. Ako ona ne počinje kao adresa računala (' +
+          (x.racunalo.join(', ') || '?') + '), pisaču treba promijeniti IP adresu.', !x.pisaci.length);
+      } catch (e) { rez(e.message, true); }
+      $('#ts-trazi-mrezu').disabled = false;
     };
     $('#ts-trazi').onclick = async () => {
       try {

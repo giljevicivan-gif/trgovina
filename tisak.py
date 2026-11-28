@@ -7,7 +7,7 @@ Bez modula (ili kad pisač ne radi) kasa otvara obični prozor za ispis (/ispis/
 Veza s pisačem (Dodaci, Termalni pisač):
     windows  pisač instaliran u Windowsima (USB): podaci idu kroz spooler u RAW obliku (winspool.drv)
     usb      USB pisač bez instaliranog drivera: ravno u uređaj kroz Windowsov ugrađeni usbprint.sys
-    mreza    mrežni pisač IP:port (obično 9100)
+    mreza    mrežni pisač IP:port (obično 9100), "Traži mrežni pisač" pretraži lokalnu mrežu
     com      serijski port (COM3) ili USB pisač koji se javlja kao COM port
 
 Račun se slaže kao obični tekst (isti podaci kao ispis_html / ispis_fiskalni_html u kasa.py):
@@ -597,6 +597,8 @@ def _winapi():
                                                      ctypes.POINTER(wintypes.DWORD)]
     sa.SetupDiGetDeviceRegistryPropertyW.restype = wintypes.BOOL
     sa.SetupDiDestroyDeviceInfoList.argtypes = [wintypes.HANDLE]
+    sa.SetupDiEnumDeviceInfo.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(SP_DEVINFO_DATA)]
+    sa.SetupDiEnumDeviceInfo.restype = wintypes.BOOL
     k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                               wintypes.DWORD, wintypes.HANDLE]
     k.CreateFileW.restype = wintypes.HANDLE
@@ -779,6 +781,154 @@ def _papir_usb(spremljeno):
     if b & PAPER_EMPTY and not b & NOT_ERROR:
         return {"ima": False, "pri_kraju": False}
     return {"ima": True, "pri_kraju": False}
+
+
+def _uredjaji(klasa=None, enumerator=None, najvise=256):
+    """Prisutni uređaji (SetupAPI): [{"opis", "klasa", "hw", "comp"}] za klasu (GUID) ili sve s enumeratora (npr. "USB")."""
+    ctypes, wintypes, sa, k, GUID, IFD, DID, _ = _winapi()
+    g = _guid(GUID, klasa) if klasa else None
+    zast = 0x02 | (0 if klasa else 0x04)  # DIGCF_PRESENT (| DIGCF_ALLCLASSES)
+    INVALID = wintypes.HANDLE(-1).value
+    h = sa.SetupDiGetClassDevsW(ctypes.byref(g) if g else None, enumerator, None, zast)
+    if not h or h == INVALID:
+        return []
+
+    def prop(did, br):
+        pb = ctypes.create_unicode_buffer(1024)
+        if not sa.SetupDiGetDeviceRegistryPropertyW(h, ctypes.byref(did), br, None, pb, ctypes.sizeof(pb), None):
+            return []
+        return [x.strip() for x in ctypes.wstring_at(pb, 1024).split("\0") if x.strip()]
+
+    out = []
+    try:
+        for i in range(najvise):
+            did = DID()
+            did.cbSize = ctypes.sizeof(DID)
+            if not sa.SetupDiEnumDeviceInfo(h, i, ctypes.byref(did)):
+                break
+            opis = (prop(did, 0x0C) or prop(did, 0x00) or [""])[0]  # FRIENDLYNAME, DEVICEDESC
+            out.append({"opis": opis, "klasa": (prop(did, 0x07) or [""])[0],  # SPDRP_CLASS
+                        "hw": prop(did, 0x01), "comp": prop(did, 0x02)})  # HARDWAREID, COMPATIBLEIDS
+    finally:
+        sa.SetupDiDestroyDeviceInfoList(h)
+    return out
+
+
+PORTS_GUID = "{4D36E978-E325-11CE-BFC1-08002BE10318}"
+
+
+def com_portovi():
+    """[{"com": "COM4", "naziv": "USB-SERIAL CH340 (COM4)"}]: serijski portovi koje Windows vidi.
+    Neki termalni pisači na USB-u javljaju se kao virtualni COM port (veza "COM port")."""
+    if os.name != "nt":
+        return []
+    out, vidjeni = [], set()
+    try:
+        for u in _uredjaji(PORTS_GUID):
+            m = re.search(r"\((COM\d+)\)", u["opis"], re.I)
+            if m and m.group(1).upper() not in vidjeni:
+                vidjeni.add(m.group(1).upper())
+                out.append({"com": m.group(1).upper(), "naziv": u["opis"] + _vid_pid(" ".join(u["hw"]))})
+    except Exception:
+        pass
+    try:  # i portovi bez lijepog imena (registar HARDWARE\DEVICEMAP\SERIALCOMM)
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as kl:
+            i = 0
+            while True:
+                try:
+                    ime, com, _ = winreg.EnumValue(kl, i)
+                except OSError:
+                    break
+                i += 1
+                com = str(com).upper()
+                if com not in vidjeni:
+                    vidjeni.add(com)
+                    out.append({"com": com, "naziv": "%s (%s)" % (com, ime.rsplit("\\", 1)[-1])})
+    except Exception:
+        pass
+    return sorted(out, key=lambda x: int(re.sub(r"\D", "", x["com"]) or 0))
+
+
+def _vid_pid(tekst):
+    m = re.search(r"(?i)vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", tekst or "")
+    return " (VID %s, PID %s)" % (m.group(1).upper(), m.group(2).upper()) if m else ""
+
+
+def usb_dijagnoza():
+    """Kad "USB bez drivera" ne nađe pisač: koji USB uređaji izgledaju kao pisač, a nisu dostupni kao USB pisač.
+    [{"naziv", "stanje"}]: pisač s driverom proizvođača (veza Windows), COM port, ili uređaj bez drivera."""
+    if os.name != "nt":
+        return []
+    out = []
+    for u in _uredjaji(enumerator="USB"):
+        ids = " ".join(u["hw"] + u["comp"]).lower()
+        kl = u["klasa"].lower()
+        vp = _vid_pid(ids)
+        if "class_07" in ids or kl == "printer":
+            if not kl:
+                st = "USB pisač bez ikakvog drivera (Windows ga nije prepoznao)"
+            elif kl == "usb":
+                st = "USB pisač s ugrađenim Windows driverom: kliknite \"Traži USB pisač\""
+            elif kl == "printer":
+                st = "pisač s driverom proizvođača: probajte vezu \"Windows pisač\""
+            else:
+                st = "USB pisač (%s)" % u["klasa"]
+            out.append({"naziv": (u["opis"] or "USB uređaj") + vp, "stanje": st})
+        elif kl == "ports":
+            out.append({"naziv": (u["opis"] or "USB uređaj") + vp, "stanje": "COM port: probajte vezu \"COM port\""})
+        elif not kl and "class_09" not in ids and "root_hub" not in ids:
+            out.append({"naziv": (u["opis"] or "nepoznat USB uređaj") + vp,
+                        "stanje": "uređaj bez drivera (u Upravitelju uređaja sa žutim uskličnikom)"})
+    return out
+
+
+# ---------------------------------------------------------------- traženje mrežnog pisača
+# Mrežni ESC/POS pisači primaju "sirove" podatke na TCP portu 9100. Traži se cijela lokalna mreža
+# (x.x.x.1-254) u kojoj je računalo; ništa se ne šalje, samo se provjeri prima li adresa vezu na 9100.
+
+def _lokalne_mreze():
+    ips = set()
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            ips.add(ip)
+    except OSError:
+        pass
+    try:  # adresa prema usmjerivaču (UDP "connect" ne šalje ništa)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            ips.add(s.getsockname()[0])
+    except OSError:
+        pass
+    mreze = []
+    for ip in sorted(ips):
+        d = ip.split(".")
+        if len(d) == 4 and not ip.startswith(("127.", "169.254.", "0.")):
+            m = ".".join(d[:3])
+            if m not in mreze:
+                mreze.append(m)
+    return mreze, sorted(i for i in ips if not i.startswith("127."))
+
+
+def trazi_mrezu(port=9100, mreze=None):
+    """{"pisaci": ["192.168.1.87:9100"], "mreze": ["192.168.1"], "racunalo": [...]}: adrese s otvorenim portom 9100."""
+    from concurrent.futures import ThreadPoolExecutor
+    nadjene, ips = _lokalne_mreze()
+    mreze = mreze or nadjene
+
+    def probaj(ip):
+        try:
+            with socket.create_connection((ip, port), timeout=0.6):
+                return ip
+        except OSError:
+            return None
+
+    kandidati = [m + "." + str(i) for m in mreze[:4] for i in range(1, 255)]
+    kandidati = [ip for ip in kandidati if ip not in ips]
+    with ThreadPoolExecutor(max_workers=64) as ex:
+        nadjeno = [ip for ip in ex.map(probaj, kandidati) if ip]
+    return {"pisaci": ["%s:%d" % (ip, port) if port != 9100 else ip for ip in nadjeno],
+            "mreze": mreze, "racunalo": ips}
 
 
 # ---------------------------------------------------------------- stanje papira
@@ -1002,6 +1152,15 @@ def get(h, con, put, q, racun):
             h._send(200, {"usb": usb_pisaci(), "windows": os.name == "nt"})
         except Exception as e:  # neobičan Windows: poruka umjesto pada
             raise Greska("Traženje USB pisača nije uspjelo: %s" % e)
+    elif put == "/api/tisak/usb_dijagnoza":
+        try:
+            h._send(200, {"uredjaji": usb_dijagnoza(), "com": com_portovi(), "windows": os.name == "nt"})
+        except Exception as e:
+            raise Greska("Provjera USB uređaja nije uspjela: %s" % e)
+    elif put == "/api/tisak/com":
+        h._send(200, {"com": com_portovi(), "windows": os.name == "nt"})
+    elif put == "/api/tisak/mreza":
+        h._send(200, trazi_mrezu())
     elif re.fullmatch(r"/api/tisak/tekst/\d+", put):
         p = postavke_modula(con)
         h._send(200, {"tekst": kao_tekst(slozi_racun(racun(con, int(put.rsplit("/", 1)[1])), znakova(p)), znakova(p))})
