@@ -656,9 +656,14 @@ def spreman(con):
     return pst
 
 
-def pri_naplati(con, rid, operater="", oib_radnika=""):
-    """U istoj transakciji kao račun: fiskalni broj i ZKI. Slanje ide poslije (posalji)."""
+def pri_naplati(con, rid, operater="", oib_radnika="", uredjaj=""):
+    """U istoj transakciji kao račun: fiskalni broj i ZKI. Slanje ide poslije (posalji).
+    uredjaj: oznaka naplatnog uređaja staroga računala u mreži (mreza.py); prazno = iz postavki."""
     pst = spreman(con)
+    if uredjaj:
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", str(uredjaj)):
+            raise Greska("Neispravna oznaka naplatnog uređaja za ovo računalo (Postavke, Stara računala).")
+        pst = dict(pst, uredjaj=str(uredjaj))
     key, _ = _ucitaj(pst)
     r = con.execute("SELECT * FROM racuni WHERE id = ?", (rid,)).fetchone()
     # Prije izdavanja: račun koji ne prolazi formulu Porezne (greška 166) se ne izdaje,

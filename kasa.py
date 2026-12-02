@@ -54,6 +54,7 @@ import kontrola
 import knjigovodja
 import kopija
 import kopija_van
+import mreza
 import donacije
 import usporedba
 import nabava
@@ -373,6 +374,7 @@ PUTANJE_MODULA = (
     ("/api/uplata", "qr_uplata"), ("/api/dob_mail", "narudzba_mail"), ("/ispis_narudzba_dob", "narudzba_mail"),
     ("/api/kopija_van", "kopija_van"), ("/api/donacij", "donacije"), ("/ispis_donacija", "donacije"),
     ("/api/uvoz_artikala", "uvoz_artikala"),
+    ("/api/mreza", "stara_racunala"),
 )
 
 
@@ -406,6 +408,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(tijelo)
 
+    def _html(self, code, tekst, kolacic=None, lokacija=None):
+        b = tekst.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        if kolacic:
+            self.send_header("Set-Cookie", kolacic)
+        if lokacija:
+            self.send_header("Location", lokacija)
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _spoji(self, tijelo):
+        if mreza.je_lokalni(self):
+            return self._html(200, mreza.stranica_spoji("Ovo je računalo na kojem radi kasa; spajaju se samo druga računala."))
+        con = spoji()
+        try:
+            token, greska = mreza.spoji(con, tijelo)
+        finally:
+            con.close()
+        if greska:
+            return self._html(200, mreza.stranica_spoji(greska))
+        return self._html(303, "<a href=\"/\">Kasa</a>", mreza.kolacic(token), "/")
+
     def _handle(self, fn):
         con = spoji()
         con.isolation_level = None  # transakcije vodimo sami (BEGIN IMMEDIATE)
@@ -434,7 +461,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _strani_zahtjev(self, post):
         """Zaštita od tuđih web stranica otvorenih u istom pregledniku: DNS rebinding (kriv Host)
-        i CSRF (tuđi Origin ili POST koji nije JSON). Kasa sluša samo na 127.0.0.1."""
+        i CSRF (tuđi Origin ili POST koji nije JSON). Kasa sluša samo na 127.0.0.1, osim uz modul
+        Stara računala: tada zahtjeve s drugih računala u mreži provjerava mreza.py (uparivanje)."""
+        if not mreza.je_lokalni(self):
+            return mreza.odbij_udaljeni(self, post, urlparse(self.path).path)
         host = (self.headers.get("Host") or "").strip().lower()
         dopusteni = {"127.0.0.1", "localhost", "[::1]"}
         dopusteni |= {"%s:%d" % (h, PORT) for h in list(dopusteni)}
@@ -451,7 +481,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if self._strani_zahtjev(False):
+            if u.path == "/" and mreza.SLUSA["mreza"] and not mreza.je_lokalni(self):
+                return self._html(303, '<a href="/spoji">Spajanje na kasu</a>', lokacija="/spoji")
             return self._obicno(403, "Zabranjeno")
+        if u.path == "/spoji":  # staro računalo u mreži: obrazac za uparivanje (mreza.py)
+            return self._html(200, mreza.stranica_spoji())
         if u.path == "/verzija.txt":  # pokretač provjerava je li na portu naša kasa
             return self._obicno(200, "trgovina %s" % nadogradnja.POKRENUTA)
         if u.path in ("/zaslon", "/api/zaslon", "/kasa_kupac.js"):  # zaslon za kupca: često, bez prijave i baze
@@ -473,7 +507,8 @@ class Handler(BaseHTTPRequestHandler):
                                  "brzi": najprodavaniji(con), "naziv": NAZIV_TRGOVINE,
                                  "kasa": KASA_VJEZBA, "moduli": postavke.moduli(con),
                                  "fiskal": fiskal.sve_postavke(con)["okolina"]
-                                 if postavke.ukljucen(con, "fiskalizacija") else ""})
+                                 if postavke.ukljucen(con, "fiskalizacija") else "",
+                                 "terminal": mreza.za_pocetak(self)})
             elif u.path == "/api/postavke":
                 self._send(200, postavke.popis(con))
             elif u.path == "/api/haccp":
@@ -496,11 +531,13 @@ class Handler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/ispis_zpc/\d+/\d+", u.path):
                 g, s = u.path.split("/")[2:4]
                 self._send(200, ispis_zpc_html(roba_dodatno.zpc(con, int(g), int(s))), "text/html; charset=utf-8")
-            elif u.path in ("/kopija_van.js", "/donacije.js", "/uvoz_artikala.js"):
+            elif u.path in ("/kopija_van.js", "/donacije.js", "/uvoz_artikala.js", "/mreza.js"):
                 with open(os.path.join(SCRIPT_DIR, u.path[1:]), encoding="utf-8") as f:
                     self._send(200, f.read(), "text/javascript; charset=utf-8")
             elif u.path == "/api/kopija_van":
                 self._send(200, kopija_van.stanje(con))
+            elif u.path == "/api/mreza":
+                self._send(200, mreza.stanje(con))
             elif u.path == "/api/uvoz_artikala":
                 self._send(200, {"bez_artikala": uvoz_artikala.bez_artikala_iz_robe(con),
                                  "roba_mapa": bool(ROBA_MAPA)})
@@ -713,6 +750,8 @@ class Handler(BaseHTTPRequestHandler):
             n = -1
         if n < 0:
             return self._send(400, {"greska": "Neispravan zahtjev."})
+        if u.path == "/spoji":  # staro računalo u mreži šalje kod za uparivanje (obrazac, ne JSON)
+            return self._spoji(self.rfile.read(min(n, 2000)))
         if u.path != "/zatvori" and not self.headers.get("Content-Type", "").startswith("application/json"):
             return self._send(400, {"greska": "Neispravan zahtjev."})
         if u.path == "/zatvori":  # pokreni.py --zatvori (ključ je u mapi podataka)
@@ -765,7 +804,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(200, odg)
                     if postavke.ukljucen(con, "fiskalizacija"):
                         fiskal.spreman(con)  # bez certifikata i OIB-a nema naplate
-                        rid = naplati(con, podaci, lambda c, i: fiskal.pri_naplati(c, i, dodaci._ime(self), dodaci._oib(self)))
+                        rid = naplati(con, podaci, lambda c, i: fiskal.pri_naplati(c, i, dodaci._ime(self), dodaci._oib(self),
+                                                                           mreza.uredjaj(self)))
                         if oznaka:
                             _NAPLATE[oznaka] = rid
                         odg = {"id": rid, "fiskal": _fiskal_posalji(con, rid)}
@@ -903,6 +943,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"id": eracun.novi_kupac(con, podaci)})
             elif u.path.startswith("/api/tisak/"):  # termalni pisač (tisak.py), poslije naplate
                 tisak.post(self, con, u.path, podaci, racun)
+            elif u.path == "/api/mreza":
+                self._send(200, mreza.akcija(con, podaci))
             elif u.path == "/api/kopija_van/postavke":
                 self._send(200, kopija_van.spremi_postavke(con, podaci))
             elif u.path == "/api/kopija_van/napravi":
@@ -931,7 +973,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"id": nabava.storniraj(con, int(u.path.rsplit("/", 1)[1]))})
             elif re.fullmatch(r"/api/storno/\d+", u.path):
                 rid = int(u.path.rsplit("/", 1)[1])
-                hook = fiskal_storno(con, rid, dodaci._ime(self), dodaci._oib(self))
+                hook = fiskal_storno(con, rid, dodaci._ime(self), dodaci._oib(self), mreza.uredjaj(self))
                 novi = storniraj(con, rid, hook)
                 self._send(200, {"id": novi, "fiskal": _fiskal_posalji(con, novi) if hook else None})
             else:
@@ -939,7 +981,7 @@ class Handler(BaseHTTPRequestHandler):
         self._handle(go)
 
 
-def fiskal_storno(con, rid, operater="", oib_operatera=""):
+def fiskal_storno(con, rid, operater="", oib_operatera="", uredjaj=""):
     """Storno fiskalnog računa je novi fiskalni račun s minusom, u istoj okolini (test/produkcija).
     Vraća funkciju za storniraj() ili None (račun za vježbu ili s testa, storno samo kod nas)."""
     f = fiskal.zapis(con, rid)
@@ -949,7 +991,7 @@ def fiskal_storno(con, rid, operater="", oib_operatera=""):
         raise Greska("Račun je fiskaliziran u produkciji; storno se radi samo uz uključenu pravu fiskalizaciju.")
     if f and f["okolina"] == okolina:
         fiskal.spreman(con)
-        return lambda c, i: fiskal.pri_naplati(c, i, operater, oib_operatera)
+        return lambda c, i: fiskal.pri_naplati(c, i, operater, oib_operatera, uredjaj)
     return None
 
 
@@ -1721,9 +1763,14 @@ def main():
     if not con.execute("SELECT COUNT(*) FROM nacini_placanja").fetchone()[0]:
         con.execute("INSERT INTO nacini_placanja (naziv) VALUES ('Gotovina'), ('Kartica')")
         con.commit()
+    mreza.ucitaj(con)
+    slusa = mreza.adresa_slusanja(con)
     con.close()
     ThreadingHTTPServer.allow_reuse_address = os.name != "nt"  # na Windowsu bi dopustilo dvije kase na istom portu
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv = ThreadingHTTPServer((slusa, PORT), Handler)
+    mreza.SLUSA.update(mreza=slusa != "127.0.0.1", port=PORT)
+    if mreza.SLUSA["mreza"]:
+        print("Stara računala u mreži: otvorite http://<IP ovog računala>:%d/spoji" % PORT)
     url = "http://127.0.0.1:%d" % PORT
     print("Kasa radi na %s  (zatvorite ovaj prozor za kraj)" % url)
     if not os.environ.get("TRGOVINA_BEZ_PREGLEDNIKA"):

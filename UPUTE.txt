@@ -742,6 +742,12 @@ KOPIJA IZVAN RACUNALA I DONACIJE HRANE
     mora biti registrirani posrednik, do 2 % prihoda prosle godine.
     Potvrdite s knjigovodjom.
 
+STARA RACUNALA (WINDOWS XP) KAO KASE U MREZI (od 0.4.12)
+  Modul "Stara racunala": kasa radi na novijem racunalu (server), a staro
+  racunalo s Windows XP-om je otvori u pregledniku Supermium i radi kao
+  blagajna. Fiskalizacija i baza ostaju na serveru. Racunalo se spaja kodom
+  iz Postavki. Sve upute: UPUTE_XP.txt.
+
 UVOZ ARTIKALA DRUGE TRGOVINE
   Za trgovinu koja prelazi na ovaj program (npr. Petica): artikli se
   jednom preuzmu iz njezine Robe. Ukljucuje se u Postavkama ("Uvoz
