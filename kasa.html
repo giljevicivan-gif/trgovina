@@ -1630,6 +1630,9 @@ async function osvjeziArtikle() {
   KASA = p.kasa;
   FISKAL = p.fiskal || '';
   MODULI = p.moduli || {};
+  TERMINAL = p.terminal || null;  // staro računalo u mreži (mreza.py)
+  if (TERMINAL && TERMINAL.ispis === 'preglednik') MODULI.termo_pisac = false;  // ispis na pisač ovog računala
+  if (TERMINAL) document.title = TERMINAL.naziv + ' - ' + document.title.replace(/^.* - /, '');
   oznaciKasu();
   primijeniModule();
   if (placanje === null && PLACANJA.length) placanje = PLACANJA[0].id;
@@ -2088,6 +2091,7 @@ $('#k-osvjezi').addEventListener('click', ucitajKontrolu);
 
 // ---- postavke modula
 let MODULI = {};
+let TERMINAL = null;
 function primijeniModule() {
   const m = MODULI;
   if (typeof crtajPlacanja === 'function' && PLACANJA.length) crtajPlacanja();
@@ -2751,5 +2755,6 @@ ucitajKontrolu();
 <script src="/kopija_van.js"></script>
 <script src="/donacije.js"></script>
 <script src="/uvoz_artikala.js"></script>
+<script src="/mreza.js"></script>
 </body>
 </html>

@@ -1,0 +1,100 @@
+STARA RACUNALA (WINDOWS XP) KAO KASE U MREZI
+============================================
+
+Zasto
+  Od 1. 1. 2027. Porezna prima samo racune potpisane novim nacinom (RSA-SHA256)
+  i poslane preko TLS 1.2 ili novijeg. Windows XP to ne zna, a ni novi Python
+  ni novi Robin ZKI.dll ne rade na XP-u. Fiskalizacija s XP-a vise ne ide.
+
+Rjesenje
+  Kasa (nas program) radi na JEDNOM novijem racunalu u trgovini (u uputama:
+  SERVER). Staro racunalo na blagajni samo otvori kasu u pregledniku preko
+  lokalne mreze i radi kao blagajna. Potpis, slanje Poreznoj, baza i kopije su
+  na serveru. Staro racunalo ne treba ni Python ni certifikat.
+
+  SERVER: bilo koje racunalo s Windows 10 ili 11 u istoj mrezi (kabel ili WiFi
+  ruter trgovine). Moze biti racunalo u uredu ili mali rabljeni "mini PC"
+  (npr. Lenovo ThinkCentre Tiny, Dell OptiPlex Micro, HP EliteDesk Mini, oko
+  80 do 150 EUR s licencom za Windows). Server mora biti upaljen dok blagajna radi.
+
+  VAZNO: ako u trgovini ima SAMO JEDNA blagajna, jednostavnije je u mini PC
+  utaknuti postojeci monitor, tipkovnicu, citac i pisac i XP vise ne koristiti.
+  Ovo rjesenje se isplati kad ima vise blagajni ili vec postoji novije racunalo.
+
+  VAZNO 2: ovo pomaze samo ako racune fiskalizira NASA kasa (modul
+  Fiskalizacija u produkciji). Roba na XP-u od 1. 1. 2027. ne moze fiskalizirati.
+
+1. Na serveru
+  a) Instalirajte kasu (Trgovina_Setup) kao i inace i provjerite da radi.
+  b) Postavke (gore desno): ukljucite "Stara racunala (Windows XP) kao kase
+     u mrezi", Spremi.
+  c) Zatvorite kasu (Start, Trgovina, Zatvori kasu) i ponovno je otvorite.
+     Windows moze pitati smije li Python u mrezu: odaberite Dopusti za
+     PRIVATNU mrezu. Ako ne pita, a staro racunalo ne moze doci do kase,
+     jednom pokrenite "Naredbeni redak" kao administrator i upisite:
+       netsh advfirewall firewall add rule name="Trgovina kasa" dir=in action=allow protocol=TCP localport=8790 profile=private
+     (8790 je port kase; ako ste ga mijenjali, upisite svoj.)
+     Mreza na serveru mora biti "Privatna" (Postavke, Mreza, Svojstva).
+  d) U Postavkama sad pise dio "Stara racunala (Windows XP)": adresa
+     (npr. http://192.168.1.10:8790) i kod od 6 brojki.
+  e) Iskljucite spavanje servera (Postavke sustava, Napajanje: Nikad).
+  f) Savjet: u ruteru serveru dajte stalnu IP adresu (DHCP rezervacija), ili
+     na starom racunalu koristite ime servera umjesto IP-a, npr.
+     http://DESKTOP-AB12CD:8790 (ime pise u Postavkama, Sustav, O sustavu).
+
+2. Na starom racunalu (Windows XP SP3)
+  a) Preglednik: Supermium (moderni Chromium za XP), 32-bitna verzija, s
+     github.com/win32ss/supermium (Releases). Treba XP SP3, procesor sa SSE2
+     (Pentium 4, Athlon 64 ili noviji) i barem 1 GB RAM-a (bolje 2 GB).
+     Stari Internet Explorer i Firefox 52 NE rade s nasom kasom.
+  b) U Supermiumu otvorite adresu servera. Pojavi se "Spajanje na kasu":
+     upisite kod sa servera i naziv (npr. Blagajna 1), Spoji. Otvori se kasa.
+     Kod vrijedi za jedno racunalo; za sljedece racunalo na serveru pise novi.
+  c) Precac na radnoj povrsini (desni klik, Novo, Precac), kao lokacija:
+       "C:\Program Files\Supermium\supermium.exe" --app=http://192.168.1.10:8790 --kiosk-printing
+     (putanju do supermium.exe i adresu prilagodite). --app otvara kasu kao
+     program bez adresne trake, --kiosk-printing ispisuje racun odmah na zadani
+     pisac bez prozora za ispis.
+  d) Ako su ukljuceni Radnici s PIN-om, i na starom racunalu se ulazi PIN-om.
+
+3. Uredaji
+  Citac barkoda: utaknite u staro racunalo (USB). Radi kao tipkovnica, nista
+    se ne podesava.
+  Pisac racuna, dvije mogucnosti (na serveru, Postavke, Stara racunala,
+    stupac "Ispis racuna", posebno za svako staro racunalo):
+    - "pisac kase": racun ispisuje server, na termalni pisac iz postavki kase
+      (modul Izravni ispis na termalni pisac). Najbolje s MREZNIM pisacem
+      (npr. POS-8370 s LAN uticnicom, veza "Mreza") ili USB pisacem utaknutim
+      u server ako je server uz blagajnu. Ladica ide na pisac (RJ11) i otvara
+      se kod gotovine kao i dosad.
+    - "prozor za ispis": pisac je utaknut u staro racunalo i ima XP driver
+      (od proizvodaca ili "Generic / Text Only"). Racun se ispisuje kroz
+      preglednik (s --kiosk-printing bez pitanja). Ladicu tada otvara driver
+      pisaca (u postavkama drivera "Cash drawer" / "Open drawer" kod ispisa).
+  Vaga: spaja se na SERVER (COM ili USB-COM kabel, ili mrezna vaga), modul
+    Vaga spojena s kasom. Vaga utaknuta u staro racunalo nece raditi.
+
+4. Fiskalizacija s vise blagajni
+  Svaka blagajna koja istovremeno izdaje racune treba svoju oznaku naplatnog
+  uredaja (1, 2, 3...). Na serveru u stupcu "Nap. uredaj" upisite npr. 2 za
+  drugu blagajnu (prazno = ista oznaka kao u postavkama fiskalizacije).
+  Svaka oznaka ima svoj niz brojeva racuna. Oznake dogovorite s knjigovodom
+  (u Robi ne smiju koristiti iste oznake u istom poslovnom prostoru).
+
+5. Sigurnost
+  - Dok je modul iskljucen, kasa se vidi samo na serveru (kao dosad).
+  - Racunalo iz mreze bez koda vidi samo stranicu za spajanje. Poslije 10
+    krivih kodova spajanje je zakljucano dok na serveru ne kliknete Novi kod.
+  - "Odspoji" na serveru odmah iskljucuje to racunalo.
+  - Gasenje kase, nadogradnja programa i popis spojenih racunala rade samo
+    na serveru.
+  - Racuni idu lokalnom mrezom bez sifriranja (kao i druge kase u LAN-u);
+    gostima ne dajte WiFi u istu mrezu u kojoj su blagajne.
+
+6. Kad nesto ne radi
+  - "Ova stranica nije dostupna": je li server upaljen i kasa pokrenuta, je li
+    adresa tocna, vatrozid (tocka 1c), jesu li oba racunala u istoj mrezi.
+  - "Zabranjeno": racunalo nije spojeno ili je odspojeno; otvorite /spoji
+    (npr. http://192.168.1.10:8790/spoji) i upisite novi kod.
+  - Promijenila se IP adresa servera: upisite novu adresu i ponovno spojite
+    (zato tocka 1f).

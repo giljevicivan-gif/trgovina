@@ -87,6 +87,10 @@ MODULI = (
     ("donacije", "Donacije hrane",
      "Evidencija donirane hrane (smanjuje zalihu kao otpis), zapisnik za potpis i godišnji zbroj prema 2 % prihoda. "
      "Potvrdite s knjigovođom.", False),
+    ("stara_racunala", "Stara računala (Windows XP) kao kase u mreži",
+     "Kasa radi na ovom računalu, a staro računalo (npr. Windows XP) u istoj mreži je otvori u pregledniku i radi kao "
+     "blagajna. Fiskalizacija, baza i kopije ostaju ovdje. Računalo se uparuje kodom; poslije uključivanja kasu "
+     "zatvorite i ponovno otvorite. Upute u UPUTE_XP.txt.", False),
     ("radnici", "Radnici s PIN-om",
      "Svaki radnik ulazi svojim PIN-om, vidi se tko je što napravio, a radnik bez ovlasti ne vidi nabavne cijene ni maržu.", False),
     ("fiskalizacija", "Fiskalizacija računa (kasa)",
